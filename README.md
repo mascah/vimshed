@@ -125,8 +125,24 @@ Mixed rounds move no lesson's box; stats show them on a row of their own.
 There is no check key. The shed checks after every Normal-mode change, when you
 leave Insert mode, and when the cursor moves, and opens the next goal as soon as
 one is solved. Text that has to change is highlighted, and so is the target of a
-goal that only moves the cursor, except where finding it is the exercise. Put
-`let g:vimshed_highlight = 0` in your vimrc to turn the highlight off.
+goal that only moves the cursor, except where finding it is the exercise. A
+target on a blank line has a `>>` beside it instead. When the target starts out
+of view, the goal says where it is, such as “Move to the second blank line
+above.”, and the mark is there when you reach it. Lines are counted as Vim
+counts them, however they wrap. In a round, Vim's own highlighting of matching
+brackets is off, so that only the target is marked; your other Vim sessions
+keep it.
+
+The marks use the `ShedTarget` highlight group, which links to `DiffText`
+unless you set it. To choose your own colours, put a line such as this in your
+vimrc, after any `colorscheme`:
+
+```vim
+highlight ShedTarget ctermfg=black ctermbg=yellow guifg=black guibg=gold
+```
+
+`let g:vimshed_highlight = 0` turns the marks off, signs included. A goal that
+moves the cursor to a mark then says where to go instead.
 
 A goal is **clean** when you solve it without a hint in at most two keys more
 than par, the length of the shed’s solution. Which keys you use does not

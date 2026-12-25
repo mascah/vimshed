@@ -49,13 +49,13 @@ the change operator, which comes a few lessons later.
       "at": "\\<\\d\\>",
       "keys": "s{n}<Esc>",
       "vars": {"n": ["10", "15", "30", "60", "100", "250"]},
-      "goal": "Replace the highlighted digit with {n}."
+      "goal": "Replace the digit under the cursor with {n}."
     },
     {
       "at": "\\<\\a\\>",
       "keys": "s{name}<Esc>",
       "vars": {"name": ["item", "index", "entry", "value", "row"]},
-      "goal": "Replace the highlighted one-letter word with {name}."
+      "goal": "Replace the one-letter word under the cursor with {name}."
     }
   ]
 }

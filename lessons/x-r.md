@@ -45,14 +45,14 @@ than one character, the next lesson's `s` is the key.
   "title": "x r",
   "keys": [["x", "delete the character under the cursor"], ["r{c}", "replace it with {c}"]],
   "generators": [
-    {"at": "[.,;:]", "keys": "x", "goal": "Delete the highlighted character."},
+    {"at": "[.,;:]", "keys": "x", "goal": "Delete the character under the cursor."},
     {
       "at": "\\<\\d\\>",
       "keys": "r{d}",
       "vars": {"d": ["0", "1", "2", "3", "5", "8", "9"]},
-      "goal": "Change the highlighted digit to {d}."
+      "goal": "Change the digit under the cursor to {d}."
     },
-    {"at": "\\w\\zs_\\ze\\w", "keys": "r-", "goal": "Change the highlighted underscore to a hyphen."}
+    {"at": "\\w\\zs_\\ze\\w", "keys": "r-", "goal": "Change the underscore under the cursor to a hyphen."}
   ],
   "scenarios": [
     {"id": "extra-letter", "ft": "python", "start": "{at}",

@@ -79,7 +79,9 @@ function! vimshed#drills#Instance(drill) abort
     call remove(task, 'vars')
     call map(task, {_, field -> s:Fill(field, pick)})
   endif
-  let task.position = has_key(task, 'start') ? s:Position(task.lines, task.start) : [1, 1]
+  if !has_key(task, 'position')
+    let task.position = has_key(task, 'start') ? s:Position(task.lines, task.start) : [1, 1]
+  endif
   if has_key(task, 'solution')
     let task.tokens = vimshed#drills#Tokens(task.solution)
     let task.par = len(task.tokens)
@@ -153,6 +155,9 @@ endfunction
 " place's text and {1} to {9} its submatches. Returns {} when no place fits.
 " An edit never draws a generator's place listed in `tried`, and adds the one
 " it draws, so a round runs out of places rather than drawing them again.
+" A cursor goal whose generator words no prompt is a `cue`: its prompt depends
+" on whether the target can be seen, which only the runner knows. An edit's
+" place of one character is under the cursor, which may cover the highlight.
 function! vimshed#drills#Draw(lesson, snippet, from, tried) abort
   let generator = s:Pick(a:lesson.generators)
   let moves = get(a:lesson, 'moves', v:false)
@@ -189,7 +194,11 @@ function! vimshed#drills#Draw(lesson, snippet, from, tried) abort
   let task.par = len(task.tokens)
   if moves
     let task.position = from
+    let task.cue = !has_key(generator, 'goal')
   else
+    if strchars(place.text) == 1
+      let task.goal = substitute(task.goal, 'the highlighted \(\l\+\)', 'the \1 under the cursor', '')
+    endif
     let task.position = s:Start(place, get(generator, 'cursor', 'inside'))
     let task.place = [place.idx + 1, place.byteidx + 1, place.text]
     let task.marks = [printf('\%%%dl\%%%dc\V%s', place.idx + 1, place.byteidx + 1, escape(place.text, '\'))]
@@ -202,6 +211,53 @@ function! s:Start(place, where) abort
   let chars = strchars(a:place.text)
   let char = a:where ==# 'first' || !chars ? 0 : a:where ==# 'last' ? chars - 1 : rand() % chars
   return [a:place.idx + 1, a:place.byteidx + byteidx(a:place.text, char) + 1]
+endfunction
+
+let s:nth = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth']
+
+" Says in words where a cursor goal ends, for a learner who cannot see its
+" target marked: the lines to go, as the buffer counts them, and what is
+" there. It names the place and not the keys.
+function! vimshed#drills#Describe(lines, from, to) abort
+  let [lnum, col, line] = [a:to[0], a:to[1] - 1, a:lines[a:to[0] - 1]]
+  let away = lnum - a:from[0]
+  if empty(line)
+    let between = away < 0 ? a:lines[lnum - 1 : a:from[0] - 2] : a:lines[a:from[0] : lnum - 1]
+    let nth = get(s:nth, count(between, '') - 1, '')
+    " A line of spaces looks blank too, which would throw the count off.
+    return empty(nth) || match(between, '^\s\+$') >= 0 ? printf('Move to line %d, which is empty.', lnum)
+          \ : printf('Move to the %s blank line %s.', nth, away < 0 ? 'above' : 'below')
+  endif
+  let edge = col == match(line, '\S') ? 'first nonblank character'
+        \ : col + len(matchstr(line, '.$')) == len(line) ? 'last character' : col == 0 ? 'first column' : ''
+  let spot = s:Spot(line, col)
+  let name = away == 0 ? 'this line' : lnum == 1 ? 'the first line' : lnum == len(a:lines) ? 'the last line' : ''
+  if !empty(name)
+    return empty(edge) ? printf('Move to %s on %s.', spot, name) : printf('Move to the %s of %s.', edge, name)
+  endif
+  return printf('Move %d line%s %s to %s.', abs(away), abs(away) == 1 ? '' : 's', away < 0 ? 'up' : 'down', spot)
+endfunction
+
+" Names a character by the word it is in, or itself when it is in none, and
+" which one it is when the line has several. The column, as | counts it,
+" stands in for a blank and for a word that is also part of another.
+function! s:Spot(line, col) abort
+  let column = 'column ' . (strdisplaywidth(strpart(a:line, 0, a:col)) + 1)
+  let char = matchstr(a:line, '.', a:col)
+  let start = char =~# '\w' ? match(strpart(a:line, 0, a:col), '\w*$') : a:col
+  let text = char =~# '\w' ? matchstr(a:line, '\w\+', start) : char
+  let places = map(matchstrlist([a:line], '\C\V' . escape(text, '\')), 'v:val.byteidx')
+  let whole = char !~# '\w' ? places
+        \ : map(matchstrlist([a:line], '\C\w\@1<!' . text . '\w\@!'), 'v:val.byteidx')
+  let which = get(s:nth, index(places, start), '')
+  let at = a:col + len(char) == start + len(text) ? 'last'
+        \ : get(s:nth, strchars(strpart(a:line, start, a:col - start)), '')
+  if char =~# '\s' || places != whole || empty(which) || empty(at)
+    return column
+  endif
+  let shown = (len(places) > 1 ? which . ' ' : '') . (text ==# '`' ? 'backtick' : '`' . text . '`')
+  return strchars(text) == 1 ? 'the ' . shown
+        \ : printf('the %s character of %s%s', at, len(places) > 1 ? 'the ' : '', shown)
 endfunction
 
 function! s:Fill(field, pick) abort

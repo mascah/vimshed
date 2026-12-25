@@ -51,13 +51,13 @@ whole. Pick the key for the side you need before you start typing.
       "at": "\\w\\zs)",
       "keys": "i, {arg}<Esc>",
       "vars": {"arg": ["ctx", "opts", "retries", "limit", "cfg", "verbose"]},
-      "goal": "Add {arg} as the last argument, just before the highlighted parenthesis."
+      "goal": "Add {arg} as the last argument, just before the parenthesis under the cursor."
     },
     {
       "at": "\\w\\ze)",
       "keys": "a, {arg}<Esc>",
       "vars": {"arg": ["ctx", "opts", "retries", "limit", "cfg", "verbose"]},
-      "goal": "Add {arg} as the last argument, just after the highlighted character."
+      "goal": "Add {arg} as the last argument, just after the character under the cursor."
     },
     {
       "at": "(\\ze)",

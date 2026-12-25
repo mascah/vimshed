@@ -92,6 +92,18 @@ function! s:Play(clean) abort
   endfor
 endfunction
 
+" Whether the whole prompt is in the panel's rows at 80 columns.
+function! s:Prompted() abort
+  let rows = 0
+  for line in getbufline(winbufnr(1), 1, '$')
+    let rows += 1 + (strdisplaywidth(line) - 1) / 80
+    if line ==# vimshed#Task().goal
+      return rows <= winheight(1)
+    endif
+  endfor
+  return 0
+endfunction
+
 " Whether h j k l and x alone could do a goal within the clean threshold.
 " x only deletes within a line, so an edit is in reach only when each changed
 " line is the old one with characters taken out, few enough to delete. A
@@ -174,6 +186,30 @@ function! s:Typed(keys, pattern) abort
   endfor
   call assert_match(a:pattern, screen)
   return screen
+endfunction
+
+" What the practice window of the Vim in the terminal holds, read from inside
+" it: an expression evaluated there, sent back through a file.
+function! s:Ask(expression) abort
+  let answer = s:state . '/answer'
+  call delete(answer)
+  call term_sendkeys(s:term, printf(":call writefile([json_encode(%s)], '%s.part') | call rename('%s.part', '%s')\r",
+        \ a:expression, answer, answer, answer))
+  for attempt in range(100)
+    if filereadable(answer)
+      return json_decode(readfile(answer)[0])
+    endif
+    call term_wait(s:term, 50)
+  endfor
+  throw 'No answer to ' . a:expression
+endfunction
+
+" A generated cursor goal on cli.go from a fixed place, as a round would
+" draw it.
+function! s:Hop(position, solution) abort
+  return {'id': 'paragraph-generated', 'lesson': 'paragraph', 'ft': 'go', 'moves': 1, 'cue': 1,
+        \ 'lines': readfile(s:root . '/_snippets/cli.go'), 'position': a:position, 'solution': a:solution,
+        \ 'goal': 'Move onto the highlighted character.'}
 endfunction
 
 try
@@ -595,6 +631,90 @@ try
   ShedClose
   call delete(g:vimshed_drill_dir, 'rf')
 
+  " visible-destination, in words: the way from a start to a target when no
+  " mark shows it. Repeated text is counted, and what a count would leave
+  " unclear gets an exact position.
+  let s:cli = readfile(s:root . '/_snippets/cli.go')
+  let s:text = ['  alpha = beta', '', '   ', '', "\tif (a || b) return name", 'name = username(name)', '`x` é x', 'end;']
+  for [s:lines, s:from, s:to, s:words] in [
+        \ [s:cli, [16, 1], [2, 1], 'Move to the second blank line above.'],
+        \ [s:cli, [12, 3], [9, 1], 'Move to the first blank line above.'],
+        \ [s:cli, [2, 1], [16, 1], 'Move to the second blank line below.'],
+        \ [s:cli, [9, 1], [2, 1], 'Move to the first blank line above.'],
+        \ [s:cli, [20, 2], [1, 1], 'Move to the first nonblank character of the first line.'],
+        \ [s:cli, [5, 2], [31, 1], 'Move to the first nonblank character of the last line.'],
+        \ [s:cli, [18, 2], [10, 1], 'Move 8 lines up to the first character of `func`.'],
+        \ [s:cli, [5, 2], [13, 2], 'Move 8 lines down to the first character of the first `times`.'],
+        \ [s:cli, [29, 2], [30, 2], 'Move 1 line down to the first character of `fmt`.'],
+        \ [s:cli, [16, 1], [31, 1], 'Move to the first nonblank character of the last line.'],
+        \ [s:cli, [21, 2], [17, 5], 'Move 4 lines up to the `*`.'],
+        \ [s:text, [8, 1], [2, 1], 'Move to line 2, which is empty.'],
+        \ [s:text, [8, 1], [4, 1], 'Move to the first blank line above.'],
+        \ [s:text, [8, 1], [1, 1], 'Move to the first column of the first line.'],
+        \ [s:text, [8, 1], [1, 14], 'Move to the last character of the first line.'],
+        \ [s:text, [8, 1], [1, 11], 'Move to the first character of `beta` on the first line.'],
+        \ [s:text, [1, 3], [5, 9], 'Move 4 lines down to the second `|`.'],
+        \ [s:text, [1, 3], [5, 16], 'Move 4 lines down to the third character of `return`.'],
+        \ [s:text, [1, 3], [5, 1], 'Move 4 lines down to column 1.'],
+        \ [s:text, [1, 3], [6, 17], 'Move 5 lines down to column 17.'],
+        \ [s:text, [6, 1], [6, 8], 'Move to the first character of `username` on this line.'],
+        \ [s:text, [6, 1], [6, 21], 'Move to the last character of this line.'],
+        \ [s:text, [8, 1], [7, 3], 'Move 1 line up to the second backtick.'],
+        \ [s:text, [8, 1], [7, 5], 'Move 1 line up to the `é`.'],
+        \ [s:text, [8, 1], [7, 8], 'Move 1 line up to the second `x`.']]
+    call assert_equal(s:words, vimshed#drills#Describe(s:lines, s:from, s:to))
+  endfor
+
+  " A blank target has a sign and no paint, both gone at the end of the round,
+  " and with the highlight off neither shows and the prompt says where to go.
+  " Without a screen Vim keeps the cursor's line at the top of the window, so
+  " a target in view is below it; the terminal checks the rest.
+  let s:Signs = {-> map(sign_getplaced('%', {'group': '*'})[0].signs, 'v:val.lnum')}
+  call vimshed#Start({'kind': 'free', 'lesson': 'paragraph', 'goals': [s:Hop([6, 3], '}'), s:Hop([9, 1], '}}')]})
+  call assert_equal([[9], []], [s:Signs(), getmatches()])
+  call assert_match('Move to the marked blank line\.', s:Panel())
+  ShedCheck
+  call assert_match('Move the cursor onto the marked blank line\.', s:Panel())
+  call s:Solve()
+  call assert_equal([[], 1], [s:Signs(), len(getmatches())])
+  ShedSkip
+  call assert_equal([[], []], [s:Signs(), getmatches()])
+  let g:vimshed_highlight = 0
+  call vimshed#Start({'kind': 'free', 'lesson': 'paragraph', 'goals': [s:Hop([12, 3], '{'), s:Hop([11, 2], 'e')]})
+  call assert_equal([[], []], [s:Signs(), getmatches()])
+  call assert_match('Move to the first blank line above\.', s:Panel())
+  ShedCheck
+  call assert_match('The cursor is not on the target line yet\.', s:Panel())
+  call assert_notmatch('highlighted\|marked', s:Panel())
+  ShedSkip
+  call assert_match('Move to the last character of the first `name` on this line\.', s:Panel())
+  ShedCheck
+  call assert_match('Right line, but not the right character yet\.', s:Panel())
+  unlet g:vimshed_highlight
+  ShedClose
+
+  " Searching and jumping by a name are the exercise, so their prompts stay.
+  for [s:id, s:words] in [['search', 'Search \%(for\|back\)ward for "'], ['next-match', 'Move onto the \%(second\|third\) "'],
+        \ ['file-jump', 'Jump to line \d\+\.\|highlighted\|Move ']]
+    call vimshed#Start({'kind': 'free', 'lesson': s:id, 'goals': repeat([{'generated': 1}], 10)})
+    for s:goal in range(10)
+      call assert_match(s:words, s:Panel(), s:id)
+      ShedSkip
+    endfor
+  endfor
+  ShedClose
+
+  " The prompt stays in the panel's rows on 24 lines, under a lesson's five
+  " keys, the last goal's keys wrapped over two rows, and feedback.
+  let [s:height, s:width] = [&lines, &columns]
+  set lines=24 columns=80
+  call vimshed#Start(s:Round(['join-call', 'join-sentence', 'join-list'], 'learn'))
+  call s:Type("Aa\<Esc>")
+  call assert_true(winheight(1) <= 12)
+  call assert_true(s:Prompted())
+  let [&lines, &columns] = [s:height, s:width]
+  ShedClose
+
   " inbox: a range of lines, the filetype, and the note, nothing else.
   new
   setfiletype python
@@ -668,6 +788,7 @@ try
   " a round of its goals is each solved clean at par by its own solution, and
   " none outside the lessons that teach them is in reach of h j k l x.
   let g:vimshed_state_dir = s:state . '/generated'
+  let s:sites = {}
   for s:lesson in s:generated
     let s:walks = !empty(filter(flattennew(map(copy(s:lesson.keys), 'split(v:val[0])')),
           \ 'index(["h", "j", "k", "l", "x"], v:val) >= 0'))
@@ -683,12 +804,49 @@ try
         if !s:walks
           call assert_false(s:Walkable(s:task), s:what . ' is in reach of h j k l x')
         endif
+        " under-cursor: a one-character place is under the cursor, which may
+        " cover its highlight, so the prompt does not send the learner to look.
+        if !s:task.moves && strchars(s:task.place[2]) == 1
+          call assert_equal(s:task.place[: 1], s:task.position, s:what)
+          call assert_notmatch('highlighted', s:Panel(), s:what)
+          " What the prompt asks for, by its own words, is what the keys do.
+          let [s:row, s:col, s:char] = s:task.place
+          let s:line = s:task.lines[s:row - 1]
+          let [s:head, s:tail] = [strpart(s:line, 0, s:col - 1), strpart(s:line, s:col - 1 + len(s:char))]
+          for [s:asks, s:Does] in [
+                \ ['^Add \(\w\+\) .* just before the parenthesis under the cursor\.$', {text -> ', ' . text . s:char}],
+                \ ['^Add \(\w\+\) .* just after the character under the cursor\.$', {text -> s:char . ', ' . text}],
+                \ ['^Pass \(\w\+\) inside the empty parentheses\.$', {text -> s:char . text}],
+                \ ['^Delete the character under the cursor\(\)\.$', {text -> text}],
+                \ ['^Change the digit under the cursor to \(\d\)\.$', {text -> text}],
+                \ ['^Replace the .* under the cursor with \(\w\+\)\.$', {text -> text}]]
+            if s:task.goal =~# s:asks
+              let s:sites[s:asks] = 1
+              call assert_equal(s:head . s:Does(matchlist(s:task.goal, s:asks)[1]) . s:tail, s:task.expected[s:row - 1], s:what)
+            endif
+          endfor
+        endif
+        " rounds-fill: only { and } land on an empty line.
+        if s:task.moves && s:lesson.id !=# 'paragraph'
+          call assert_notequal('', s:task.lines[s:task.target[0] - 1], s:what)
+        endif
         if s:task.moves
           call assert_false(s:Early(s:task), s:what . ' reaches its target before its last key')
         endif
         call s:Solve()
         call assert_match(printf('Last: %d keys · par %d · clean', s:task.par, s:task.par), s:Panel(), s:what)
       endfor
+    endfor
+  endfor
+
+  call assert_true(!empty(s:only) || len(s:sites) == 6, 'edits under the cursor checked: ' . string(keys(s:sites)))
+
+  " Ten goals as the shell lays them out, scenarios included, in both kinds.
+  for s:lesson in s:generated
+    for s:kind in ['learn', 'review']
+      call vimshed#Start(s:Lesson(s:lesson.id, s:kind))
+      call s:Play(10)
+      call assert_match('10 of 10 clean.*passed', s:Panel(), s:lesson.id . ' ' . s:kind)
     endfor
   endfor
 
@@ -789,6 +947,90 @@ try
     call term_sendkeys(s:term, 'i')
     call assert_notmatch('-- INSERT --', s:Typed('', '\\h Hint'))
     call s:Typed("ciwq.\<BS>ueued\<Esc>jciwqueued\<Esc>jciwqueued\<Esc>", 'Last: 34 keys · par 14 · try')
+    call term_sendkeys(s:term, ":qa!\r")
+    call term_wait(s:term, 100)
+    execute 'bwipeout!' s:term
+
+    " visible-destination: once the panel has taken its rows, the prompt names
+    " a target out of view and points at the mark of one in view.
+    for s:rows in [24, 40]
+      let s:goals = [s:Hop([6, 3], '}'), s:Hop([12, 3], '{'), s:Hop([16, 1], '{{'), s:Hop([5, 2], '<C-D>'),
+            \ s:Hop([28, 2], 'gg'), s:Hop([16, 1], '{{')]
+      call writefile([json_encode({'kind': 'learn', 'lesson': 'paragraph', 'goals': s:goals})], s:state . '/hops.json')
+      " As the shell does, before Vim has drawn its first screen.
+      let s:term = term_start(s:vim + ['-c', printf("call vimshed#Start(json_decode(readfile('%s')[0]))",
+            \ s:state . '/hops.json')], {'hidden': 1, 'term_rows': s:rows, 'term_cols': 80})
+      let s:looks = '{"top": line("w0"), "bottom": line("w$"), "at": [line("."), col(".")], "text": getline(1, "$"),'
+            \ . ' "paint": map(getmatches(), "v:val.group"), "signs": map(sign_getplaced("%", {"group": "*"})[0].signs, "v:val.lnum")}'
+      for [s:number, s:target, s:words, s:keys] in [
+            \ [1, 9, 'Move to the first blank line below\.', '}'],
+            \ [2, 9, 'Move to the first blank line above\.', '{'],
+            \ [3, 2, 'Move to the second blank line above\.', '{{'],
+            \ [4, 13, 'Move 8 lines down to the first character of the first `times`\.', "\<C-D>"],
+            \ [5, 1, 'Move to the first nonblank character of the first line\.', 'gg']]
+        let s:what = printf('goal %d at 80x%d', s:number, s:rows)
+        let s:screen = s:Typed('', s:number . '/6')
+        let s:look = s:Ask(s:looks)
+        let s:blank = empty(s:look.text[s:target - 1])
+        let s:seen = s:look.top <= s:target && s:target <= s:look.bottom
+        if s:rows == 24
+          call assert_equal(s:number < 3, s:seen, s:what)
+        endif
+        call assert_match(s:seen ? s:blank ? 'Move to the marked blank line\.' : 'Move onto the highlighted character\.'
+              \ : s:words, s:screen, s:what)
+        call assert_equal(s:seen && s:blank, s:screen =~# '\n>>', s:what)
+        call assert_equal([s:blank ? [s:target] : [], s:blank ? [] : ['ShedTarget']], [s:look.signs, s:look.paint], s:what)
+        call assert_equal(s:cli, s:look.text, s:what)
+        if s:number == 3
+          " The mark shows when the target comes into view, the prompt keeps
+          " still meanwhile, and Reset brings back the same goal.
+          let s:goal = matchstr(s:screen, 'Move [^\n]*')
+          let s:screen = s:Typed('12kzz', '\n>>')
+          call assert_match('\V' . s:goal, s:screen, s:what)
+          let s:screen = s:Typed(":ShedCheck\r", 'target line yet\|onto the marked blank line')
+          call assert_match('\V' . s:goal, s:screen, s:what)
+          call s:Typed('\r', s:rows == 24 ? 'if \*times' : '3/6')
+          call assert_equal(s:look, s:Ask(s:looks), s:what)
+          call assert_match('\V' . s:goal, s:Typed('', '3/6'), s:what)
+        endif
+        call term_sendkeys(s:term, s:keys)
+      endfor
+      call assert_equal([2], s:Ask(s:looks).signs)
+      call assert_notmatch('\n>>', s:Typed(":ShedSkip\r", '5 of 6 clean'))
+      let s:look = s:Ask(s:looks)
+      call assert_equal([[], [], s:cli], [s:look.signs, s:look.paint, s:look.text])
+      call term_sendkeys(s:term, ":qa!\r")
+      call term_wait(s:term, 100)
+      execute 'bwipeout!' s:term
+    endfor
+
+    " unambiguous-mark: in a round the shell starts, only the target bracket
+    " is painted though the vimrc has matchparen on. Another Vim keeps it.
+    let s:run = s:state . '/brackets'
+    call mkdir(s:run . '/drills', 'p')
+    call writefile(['set ruler', 'runtime plugin/matchparen.vim'], s:run . '/vimrc')
+    call writefile([json_encode({'id': 'zz-close', 'goal': 'Move to the closing bracket.', 'lines': ['render() x'],
+          \ 'start': '(', 'target': ')', 'solution': 'l'})], s:run . '/drills/close.json')
+    call writefile([json_encode({'kind': 'review', 'lesson': 'zz-close', 'demo': v:false, 'place': [],
+          \ 'drills': s:run . '/drills', 'goals': repeat([{'lesson': 'zz-close', 'drill': 'zz-close'}], 2)})],
+          \ s:run . '/round.json')
+    " matchparen does nothing without colours, and this Vim has none to pass on.
+    let s:colours = {'hidden': 1, 'term_rows': 24, 'term_cols': 80, 'env': {'COLORS': '256'}}
+    let s:bracketed = [v:progpath, '-Nu', s:run . '/vimrc', '-i', 'NONE', '-n']
+    let s:term = term_start(s:bracketed + ['-c', 'set runtimepath^=' . escape(s:root, '\, '),
+          \ '-c', 'call vimshed#Run(' . string(s:run . '/round.json') . ')'],
+          \ s:colours)
+    call s:Typed('', 'zz-close  ·  1/2')
+    call s:Typed('hl', 'Right line')
+    call assert_equal(['ShedTarget'], s:Ask('map(getmatches(), "v:val.group")'))
+    call s:Typed('l', '2/2')
+    call assert_equal(['ShedTarget'], s:Ask('map(getmatches(), "v:val.group")'))
+    call term_sendkeys(s:term, ":qa!\r")
+    call term_wait(s:term, 100)
+    execute 'bwipeout!' s:term
+    let s:term = term_start(s:bracketed, s:colours)
+    call s:Typed("irender() x\<Esc>0fxhh", '1,8 ')
+    call assert_equal(['MatchParen'], uniq(s:Ask('map(getmatches(), "v:val.group")')))
     call term_sendkeys(s:term, ":qa!\r")
     call term_wait(s:term, 100)
     execute 'bwipeout!' s:term

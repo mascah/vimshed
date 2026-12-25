@@ -32,6 +32,11 @@ function! vimshed#Run(path) abort
   let g:vimshed_state_dir = fnamemodify(a:path, ':p:h')
   let g:vimshed_drill_dir = round.drills
   let s:run = 1
+  " The stock plugin paints both brackets of a pair, over the target's mark.
+  " It has already queued one more look for when Vim is idle, which would
+  " paint a pair for good, so it is turned off again after that.
+  silent! NoMatchParen
+  autocmd SafeState * ++once silent! NoMatchParen
   let drills = {}
   for lesson in vimshed#drills#Lessons()
     for drill in lesson.drills
@@ -142,6 +147,10 @@ endfunction
 function! s:EditWindow() abort
   call s:Scratch()
   setlocal nofoldenable
+  if &signcolumn ==# 'no'
+    " A blank target is marked there; the column takes no room without one.
+    setlocal signcolumn=auto
+  endif
   autocmd TextChanged,InsertLeave,CursorMoved <buffer> call s:Auto()
   let s:session.edit = win_getid()
   let s:session.edit_buf = bufnr('%')
@@ -258,7 +267,7 @@ function! s:OpenTask() abort
   call s:StopDemo()
   let task = s:session.tasks[s:session.index]
   call extend(s:session, {'task': task, 'attempt': vimshed#progress#Attempt(),
-        \ 'hinted': 0, 'step': 0, 'hint': 0, 'feedback': []})
+        \ 'hinted': 0, 'step': 0, 'hint': 0, 'feedback': [], 'goal': task.goal})
   call s:Save('started')
   if s:session.demo_first && s:session.index == 0 && has_key(task, 'tokens') && !get(task, 'custom')
     call s:Demo()
@@ -302,7 +311,8 @@ endfunction
 " only the place it highlights. Lines above and below the place's line stay
 " as they were, and what that line became keeps the text before and after
 " the place, or, when lines were added, keeps the line itself.
-" A round does not repeat a cursor goal, nor an edit's place.
+" A round does not repeat a cursor goal, nor an edit's place. Only { and }
+" stop on an empty line, where there is no character to mark.
 function! s:Keep(task, seen, walks) abort
   if empty(a:task)
     return 0
@@ -322,6 +332,7 @@ function! s:Keep(task, seen, walks) abort
     " Keys that reach the target before they end, as f then a ; that finds
     " nothing more, would overstate par.
     let kept = lines ==# expected && type(get(a:task, 'target')) == v:t_list
+          \ && (a:task.lesson ==# 'paragraph' || !empty(lines[a:task.target[0] - 1]))
           \ && index(s:Isolated({-> map(range(1, a:task.par - 1),
           \   {_, length -> s:Play(a:task.tokens[: length - 1])[1]})}), a:task.target) < 0
           \ && s:Steady(a:task)
@@ -345,13 +356,13 @@ function! s:Keep(task, seen, walks) abort
   return 1
 endfunction
 
-" Whether a cursor goal's target stays put when the window is a little
-" taller or shorter, as it is once the panel changes. From a wrapped line,
-" Ctrl-D lands on a line that depends on the window's height.
+" Whether a cursor goal's target stays put when the window is up to three
+" lines shorter or two taller, as it is once the panel changes. From a
+" wrapped line, Ctrl-D lands on a line that depends on the window's height.
 function! s:Steady(task) abort
   let height = winheight(0)
   try
-    for other in [height - 2, height + 2]
+    for other in range(height - 3, height + 2)
       execute 'resize' other
       if s:Isolated({-> s:Play(a:task.tokens)})[1] != a:task.target
         return 0
@@ -589,8 +600,35 @@ function! s:Reset() abort
   call extend(s:session, {'step': 0, 'hint': 0, 'feedback': [], 'log': [], 'commands': [],
         \ 'started': localtime()})
   let s:session.seen = s:Now()
+  call s:Present()
+endfunction
+
+" Shows a loaded goal: its mark and its prompt. Whether the target of a `cue`
+" is in view is known only once the panel has taken its rows, so the prompt
+" is settled after that, and stays as it is until the goal is loaded again.
+function! s:Present() abort
+  let task = s:session.task
+  let s:session.goal = task.goal
   call s:Highlight()
   call s:Render()
+  normal! zz
+  if get(task, 'cue')
+    if !s:Marks() || !s:Visible(task.target)
+      let s:session.goal = vimshed#drills#Describe(task.lines, task.position, task.target)
+    elseif empty(task.lines[task.target[0] - 1])
+      let s:session.goal = 'Move to the marked blank line.'
+    endif
+    if s:session.goal !=# task.goal
+      call s:Render()
+      normal! zz
+    endif
+  endif
+endfunction
+
+function! s:Visible(target) abort
+  " screenpos() goes by the last line w$ worked out for the window.
+  call line('w$')
+  return screenpos(0, a:target[0], a:target[1]).row > 0
 endfunction
 
 " Reset leaves the buffer and cursor exactly as `seen` records them, so the
@@ -616,15 +654,20 @@ endfunction
 
 " Marks what still has to change, by line and text, so each mark goes away
 " as its edit is made: a generated edit's place, or the changed text. A
-" cursor drill marks its target instead.
+" cursor drill marks its target instead, with a sign on an empty line, which
+" has nothing to paint.
 function! s:Highlight() abort
   call s:Unmark()
   let task = s:session.task
-  if !get(g:, 'vimshed_highlight', 1) || get(task, 'locate', 0) || has_key(task, 'destination')
+  if !s:Marks()
     return
   endif
   highlight default link ShedTarget DiffText
-  if type(get(task, 'target')) == v:t_list
+  if type(get(task, 'target')) == v:t_list && empty(task.lines[task.target[0] - 1])
+    call sign_define('ShedTarget', {'text': '>>', 'texthl': 'ShedTarget'})
+    call sign_place(0, 'vimshed', 'ShedTarget', s:session.edit_buf, {'lnum': task.target[0]})
+    return
+  elseif type(get(task, 'target')) == v:t_list
     call add(w:vimshed_matches, matchaddpos('ShedTarget', [get(task, 'line') ? task.target[0] : task.target]))
     return
   endif
@@ -633,7 +676,14 @@ function! s:Highlight() abort
   endfor
 endfunction
 
+" Whether the goal is marked: not where finding the text is the exercise.
+function! s:Marks() abort
+  let task = s:session.task
+  return get(g:, 'vimshed_highlight', 1) && !get(task, 'locate') && !has_key(task, 'destination')
+endfunction
+
 function! s:Unmark() abort
+  call sign_unplace('vimshed', {'buffer': s:session.edit_buf})
   for id in get(w:, 'vimshed_matches', [])
     silent! call matchdelete(id)
   endfor
@@ -779,9 +829,12 @@ function! s:Check(report) abort
   elseif jumped && line('.') != task.position[0]
     let feedback = ['Return to the original call.']
   elseif type(get(task, 'target')) == v:t_list && line('.') != task.target[0]
-    let feedback = ['Move the cursor onto the highlighted ' . (get(task, 'line') ? 'line.' : 'character.')]
+    " In the prompt's terms, which may not have pointed at a mark.
+    let mark = matchstr(s:session.goal, 'highlighted \%(line\|character\)\|marked blank line')
+    let feedback = [empty(mark) ? 'The cursor is not on the target line yet.' : 'Move the cursor onto the ' . mark . '.']
   elseif type(get(task, 'target')) == v:t_list && !get(task, 'line') && col('.') != task.target[1]
-    let feedback = ['Right line. The target is the highlighted character.']
+    let feedback = [s:Marks() ? 'Right line. The target is the highlighted character.'
+          \ : 'Right line, but not the right character yet.']
     " Said on a plain cursor move too, or the learner sits on the line wondering.
     let loud = 1
   else
@@ -808,7 +861,7 @@ endfunction
 function! s:Finish(clean, keys) abort
   let task = s:session.task
   let entry = {'clean': a:clean, 'keys': a:keys, 'par': get(task, 'par', -1), 'hinted': s:session.hinted,
-        \ 'goal': task.goal, 'solution': has_key(task, 'tokens') ? vimshed#drills#Show(task.tokens) : task.keys,
+        \ 'goal': s:session.goal, 'solution': has_key(task, 'tokens') ? vimshed#drills#Show(task.tokens) : task.keys,
         \ 'advice': a:clean || a:keys < 0 ? [] : s:Advice(s:Streams())}
   call add(s:session.results, entry)
   let s:session.last = 'Last: ' . s:Outcome(entry)
@@ -869,6 +922,7 @@ function! s:EndRound() abort
   endif
   let s:session.summary = 1
   " The time limit can end a round from outside the practice window.
+  call win_execute(s:session.edit, 'call s:Unmark()')
   call setbufvar(s:session.edit_buf, '&modifiable', 0)
   call s:Render()
 endfunction
@@ -917,7 +971,7 @@ function! s:Demo() abort
   call s:Load()
   let s:session.demo = {'frames': frames, 'shown': 0, 'timer': -1}
   let s:session.feedback = []
-  call s:Render()
+  call s:Present()
   let delay = get(g:, 'vimshed_demo_delay', 400)
   if delay <= 0
     call s:EndDemo()
@@ -1031,7 +1085,7 @@ function! s:Render() abort
   else
     let task = s:session.task
     let lesson = s:session.lesson
-    let goal = s:session.step > 0 ? 'Return to the original call.' : task.goal
+    let goal = s:session.step > 0 ? 'Return to the original call.' : s:session.goal
     if s:session.limit > 0
       let left = max([0, s:session.limit - (localtime() - s:session.round_started)])
       let lines = [printf('%s  ·  %d  ·  %d:%02d left', s:Title(), s:session.index + 1, left / 60, left % 60), '']
@@ -1061,13 +1115,18 @@ function! s:Render() abort
   if !empty(s:session.warning)
     call add(lines, s:session.warning)
   endif
+  " On a small terminal the prompt matters more than the space around it.
+  let limit = max([3, &lines / 2])
+  while !s:session.summary && s:Rows(lines) > limit && index(lines, '') >= 0
+    call remove(lines, index(lines, ''))
+  endwhile
   let buf = s:session.panel_buf
   call setbufvar(buf, '&modifiable', 1)
   call setbufline(buf, 1, lines)
   call deletebufline(buf, len(lines) + 1, '$')
   call setbufvar(buf, '&modified', 0)
   call setbufvar(buf, '&modifiable', 0)
-  let height = min([len(lines) + 1, max([3, &lines / 2])])
+  let height = min([s:Rows(lines) + 1, limit])
   call win_execute(s:session.panel, 'resize ' . height . ' | normal! gg0')
   " Enter is mapped only on a round's summary. Otherwise it is not ours, so
   " it stays whatever the learner has it set to.
@@ -1079,4 +1138,14 @@ function! s:Render() abort
     call win_execute(win, ours ? 'nnoremap <buffer> <silent> <CR> <Cmd>ShedNext<CR>'
           \ : ['if maparg("<CR>", "n", 0, 1)->get("rhs", "") =~# "ShedNext"', 'nunmap <buffer> <CR>', 'endif'])
   endfor
+endfunction
+
+" The rows lines take in the panel, which wraps them between words.
+" ponytail: a wrapped line counts characters, so a long prompt in wide ones
+" may need a row more.
+function! s:Rows(lines) abort
+  let width = winwidth(s:session.panel)
+  let row = printf('.\{1,%d}\%%(\s\|$\)\|.\{1,%d}', width, width)
+  return reduce(a:lines, {rows, line -> rows
+        \ + (strdisplaywidth(line) <= width ? 1 : len(matchstrlist([line], row)))}, 0)
 endfunction
