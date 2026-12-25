@@ -255,7 +255,7 @@ function! s:OpenRound(round) abort
   endwhile
   let tasks = tasks[: max([get(round, 'count', 0), len(base)]) - 1]
   call extend(s:session, {'round': round, 'tasks': tasks, 'lesson': lesson, 'index': 0,
-        \ 'results': [], 'summary': 0, 'last': '', 'round_started': localtime(),
+        \ 'results': [], 'summary': 0, 'last': '', 'shorter': '', 'round_started': localtime(),
         \ 'demo_first': get(round, 'demo', 0), 'limit': get(round, 'limit', 0)})
   if s:session.limit > 0
     let s:session.limit_timer = timer_start(s:session.limit * 1000, function('s:TimeUp'))
@@ -865,6 +865,9 @@ function! s:Finish(clean, keys) abort
         \ 'advice': a:clean || a:keys < 0 ? [] : s:Advice(s:Streams())}
   call add(s:session.results, entry)
   let s:session.last = 'Last: ' . s:Outcome(entry)
+  " One known shorter way, while the goal is fresh: the par solution.
+  let s:session.shorter = a:clean && entry.par >= 0 && a:keys > entry.par && !get(task, 'custom')
+        \ ? ' · shorter: ' . entry.solution : ''
   let s:session.index += 1
   " A timed round whose goals run out before its limit goes round them
   " again. Their targets were worked out as it opened, so no solution is
@@ -1058,7 +1061,7 @@ function! s:Summary() abort
   let results = s:session.results
   let clean = len(filter(copy(results), 'v:val.clean'))
   let kind = s:session.round.kind
-  let lines = [s:Title() . '  ·  done', '', s:session.last, '',
+  let lines = [s:Title() . '  ·  done', '', s:session.last . s:session.shorter, '',
         \ printf('%d of %d clean  ·  %d:%02d', clean, len(results), s:session.seconds / 60, s:session.seconds % 60)
         \ . (index(['learn', 'review', 'section'], kind) < 0 ? '' : s:session.passed ? '  ·  passed'
         \   : printf('  ·  not passed: %d of %d clean passes', (s:pass * len(results) + 9) / 10, len(results)))]
@@ -1099,7 +1102,7 @@ function! s:Render() abort
             \ . pair[0] . repeat(' ', width - strdisplaywidth(pair[0])) . '  ' . pair[1]}) + [''])
     endif
     if !empty(s:session.last)
-      call extend(lines, [s:session.last, ''])
+      call extend(lines, [s:session.last . s:session.shorter, ''])
     endif
     call extend(lines, [goal, ''])
     let demo = s:session.demo
@@ -1115,11 +1118,15 @@ function! s:Render() abort
   if !empty(s:session.warning)
     call add(lines, s:session.warning)
   endif
-  " On a small terminal the prompt matters more than the space around it.
+  " On a small terminal the prompt matters more than the space around it, or
+  " than the shorter way to do the last goal.
   let limit = max([3, &lines / 2])
   while !s:session.summary && s:Rows(lines) > limit && index(lines, '') >= 0
     call remove(lines, index(lines, ''))
   endwhile
+  if !s:session.summary && s:Rows(lines) > limit && !empty(s:session.shorter)
+    let lines[index(lines, s:session.last . s:session.shorter)] = s:session.last
+  endif
   let buf = s:session.panel_buf
   call setbufvar(buf, '&modifiable', 1)
   call setbufline(buf, 1, lines)

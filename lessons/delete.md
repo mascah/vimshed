@@ -31,7 +31,7 @@ total = [c]ompute(items)
 Choose the motion by what ends the text you want gone. A word ends at a
 space, so `dw`. An argument list ends at `)`, so `dt)`. A dotted prefix ends
 at its dot, so `df.`. A trailing comment runs to the end of the line, so
-`d$`.
+`d$`. `D` is short for `d$`; the `dd cc D C` lesson, two on, practises it.
 
 ## The trap
 

@@ -317,6 +317,46 @@ try
   call assert_match('  2\. .*15 keys · par 11 · try c i "', s:Panel())
   call assert_equal(1, count(s:Panel(), 'Repeated x'))
   call assert_notmatch('·  passed\|not passed', s:Panel())
+  " shorter-route: a clean goal that took more than par names the par solution
+  " on the line about the last goal, and the next goal is up all the same. At
+  " or below par, with a hint, skipped, missed, or custom, nothing is added.
+  let s:hop = {'id': 'big-word-generated', 'lesson': 'big-word', 'ft': 'text', 'moves': 1, 'position': [1, 8],
+        \ 'lines': ['return user.name || fallback'], 'solution': 'W', 'goal': 'Move onto the highlighted character.'}
+  for [s:kind, s:goal, s:keys, s:words] in [
+        \ ['learn', {}, 'W', '1 keys · par 1 · clean'],
+        \ ['learn', {}, '3w', '2 keys · par 1 · clean · shorter: W'],
+        \ ['review', {}, 'www', '3 keys · par 1 · clean · shorter: W'],
+        \ ['section', {}, 'www', '3 keys · par 1 · clean · shorter: W'],
+        \ ['mixed', {}, 'www', '3 keys · par 1 · clean · shorter: W'],
+        \ ['review', {}, 'lhwww', '5 keys · par 1 · try W'],
+        \ ['review', {}, '\hW', '2 keys · par 1 · hint · try W'],
+        \ ['review', {}, '\s', 'skipped · par 1 · try W'],
+        \ ['review', {'solution': 'www'}, 'W', '1 keys · par 3 · clean'],
+        \ ['review', {'custom': 1, 'target': '|', 'expected': s:hop.lines}, 'www', '3 keys · par 1 · clean'],
+        \ ['review', s:Drill('quoted-item'), "lhci\"ratchet\<Esc>", '13 keys · par 11 · clean · shorter: c i " r a t c h e t <Esc>']]
+    let s:goal = has_key(s:goal, 'id') ? s:goal : extend(copy(s:hop), s:goal)
+    call vimshed#Start({'kind': s:kind, 'lesson': 'big-word', 'section': 's', 'name': 's', 'goals': [s:goal, s:goal]})
+    call s:Type(s:keys)
+    call assert_match('·  2/2\n.*\nLast: \V' . escape(s:words, '\') . '\m\n', s:Panel(), s:kind . ' ' . s:keys)
+    " The last goal's line is the summary's.
+    call s:Type(s:keys)
+    call assert_match('done\n\nLast: \V' . escape(s:words, '\') . '\m\n', s:Panel(), s:kind . ' ' . s:keys)
+  endfor
+  " Where the panel has no room for it, the shorter way gives way to the goal.
+  let [s:height, s:width] = [&lines, &columns]
+  set lines=24 columns=80
+  let s:goals = map(range(2), {_ -> extend(s:Drill('quoted-item'), {'solution': 'ci"ratchet<Esc>',
+        \ 'goal': 'Change the first item’s name to "ratchet", ' . repeat('and leave the others alone, ', 3) . 'please.'})})
+  call vimshed#Start({'kind': 'learn', 'lesson': 'line-ops', 'goals': s:goals})
+  call s:Type("lhci\"ratchet\<Esc>")
+  call assert_match('clean · shorter: c i " r a t c h e t <Esc>\n', s:Panel())
+  call assert_true(s:Prompted())
+  call s:Type("xxxGdd")
+  call assert_match('·  2/2\n.*Last: 13 keys · par 11 · clean\n.*differs', s:Panel())
+  call assert_true(s:Prompted())
+  let [&lines, &columns] = [s:height, s:width]
+  ShedClose
+
   " No detection pattern remains.
   for s:file in glob(s:root . '/autoload/**/*.vim', 0, 1)
     call assert_equal([], filter(readfile(s:file), 'v:val =~? "detect"'), s:file)
@@ -901,6 +941,49 @@ try
     endif
   endfor
   call assert_true(s:changed > 0)
+
+  " lesson-examples: I and A each do an edit that is not a comment, and a
+  " comment, on lines indented and not. The places are fixed here, so a draw
+  " cannot fail it, and each generator still finds them on its snippets.
+  let s:edge = filter(vimshed#drills#Lessons(), 'v:val.id ==# "insert-line"')[0]
+  let s:found = {}
+  for s:snippet in vimshed#drills#Suits(s:edge, 10)
+    for s:generator in s:edge.generators
+      for s:place in matchstrlist(s:snippet.lines, s:generator.at)
+        let s:found[s:snippet.lines[s:place.idx] . '|' . s:generator.keys] = 1
+      endfor
+    endfor
+  endfor
+  for [s:line, s:from, s:keys, s:typed, s:want] in [
+        \ ['    def subtotal(self) -> Decimal:', 9, 'Iasync <Esc>', "Iasync \<Esc>", '    async def subtotal(self) -> Decimal:'],
+        \ ['def fetch(url: str, timeout: float = 10.0) -> str:', 9, 'Iasync <Esc>', "Iasync \<Esc>",
+        \   'async def fetch(url: str, timeout: float = 10.0) -> str:'],
+        \ ['    unit_price: Decimal', 5, 'A | None<Esc>', "A | None\<Esc>", '    unit_price: Decimal | None'],
+        \ ['    writer = csv.writer(sys.stdout)', 9, 'I# <Esc>', "I# \<Esc>", '    # writer = csv.writer(sys.stdout)'],
+        \ ['    ordered = sorted(latencies_ms)', 9, 'A  # {note}<Esc>', "A  # TODO\<Esc>", '    ordered = sorted(latencies_ms)  # TODO']]
+    call assert_true(has_key(s:found, s:line . '|' . s:keys), s:line . ' ' . s:keys)
+    call vimshed#Start({'kind': 'free', 'lesson': 'insert-line', 'goals': [{'id': 'edge', 'ft': 'python', 'goal': 'Edit.',
+          \ 'lines': ['before', s:line, 'after'], 'position': [2, s:from], 'solution': substitute(s:keys, '{note}', 'TODO', '')}]})
+    call assert_equal(['before', s:want, 'after'], vimshed#Task().expected)
+    call s:Type(s:typed)
+    call assert_equal(['before', s:want, 'after'], getline(1, '$'))
+    call assert_match('1 of 1 clean', s:Panel())
+  endfor
+  for [s:id, s:number, s:want] in [['missing-comma', 3, '^    "\w\+",$'], ['await-call', 3, '^        await \w\+(\w\+)$'],
+        \ ['end-sentence', 4, '^- \u[a-z ]\+\.$']]
+    for s:attempt in range(8)
+      call vimshed#Start(s:Round([s:id]))
+      let s:task = vimshed#Task()
+      call assert_equal(s:number, s:task.position[0], s:id)
+      call assert_true(s:task.position[1] > match(s:task.lines[s:number - 1], '\S') + 1, s:id . ' starts at the edge')
+      call assert_match(s:want, s:task.expected[s:number - 1], s:id)
+      call assert_equal(s:task.lines[: s:number - 2] + s:task.lines[s:number :],
+            \ s:task.expected[: s:number - 2] + s:task.expected[s:number :], s:id)
+    endfor
+  endfor
+  " A line with a comment already is not given a second one.
+  call assert_equal([], filter(keys(s:found), 'v:val =~# "#.*|A  #"'))
+  ShedClose
 
   " goals-differ: two rounds on one lesson do not give the same ten goals.
   let s:rounds = []

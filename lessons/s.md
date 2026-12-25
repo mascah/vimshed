@@ -36,7 +36,8 @@ and `.`.
 Using `s` where `r` would do. `r` replaces with one character and stays in
 Normal mode; `s` needs an `Esc` after it, which is a key more. The other trap
 runs the other way: `s` only takes one character, so for a whole word you want
-the change operator, which comes a few lessons later.
+the change operator, which comes a few lessons later. And `:s`, typed after a
+colon, is another command altogether: it finds and replaces text in lines.
 
 ```json
 {

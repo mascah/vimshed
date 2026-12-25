@@ -14,20 +14,19 @@ above the current line instead of into it.
 
 ## Example
 
-The cursor, shown as `[ ]`, is on the first of two steps in the wrong order:
+The cursor, shown as `[ ]`, is on a setting you want another like:
 
 ```text
-[n]pm test
-npm install
-npm publish
+HOST = "db.internal"
+[P]ORT = 5432
 ```
 
-Type `ddp`. The line is deleted, then put back below the next one:
+Type `yyp`. The line is copied, then put below itself:
 
 ```text
-npm install
-[n]pm test
-npm publish
+HOST = "db.internal"
+PORT = 5432
+[P]ORT = 5432
 ```
 
 ## When to use it

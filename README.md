@@ -153,6 +153,15 @@ the par solution if it was not clean:
 Last: 15 keys · par 11 · try c i " r a t c h e t <Esc>
 ```
 
+A clean goal that took more keys than par stays clean, and the line ends with
+the par solution as one shorter way, if there is room for it:
+
+```
+Last: 3 keys · par 1 · clean · shorter: W
+```
+
+A custom drill's line never does.
+
 A learn round keeps the lesson’s keys in the panel; a review round does not.
 The first goal of a lesson’s first learn round is played for you before it
 is handed over. After the tenth goal, the summary shows how many were clean,
