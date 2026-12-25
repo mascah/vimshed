@@ -908,7 +908,10 @@ function! s:EndRound() abort
   let record = {'result': 'round', 'kind': round.kind, 'clean': clean, 'goals': goals,
         \ 'passed': s:session.passed, 'seconds': s:session.seconds}
   if index(['learn', 'review'], round.kind) >= 0
-    call s:Write(extend(record, {'id': round.lesson, 'technique': round.lesson}))
+    " Version 2: a review before its lesson is due moves nothing. The date is
+    " the day here, whatever time zone the shell reads it in later.
+    call s:Write(extend(record, {'id': round.lesson, 'technique': round.lesson, 'version': 2,
+          \ 'date': strftime('%Y-%m-%d')}))
   elseif round.kind ==# 'mixed'
     call s:Write(extend(record, {'id': 'mixed'}))
   endif

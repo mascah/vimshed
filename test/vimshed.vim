@@ -476,6 +476,11 @@ try
   call assert_notmatch('Keys  ', s:Panel())
   call s:Play(8)
   call assert_equal([['learn', 7, 0], ['review', 8, 1]], s:Rounds())
+  " due-only: a lesson's round says which rule it is replayed by, and the day
+  " it ended here, which its time alone does not in another time zone.
+  for s:record in filter(s:Records(), 'v:val.result ==# "round"')
+    call assert_equal([2, strftime('%Y-%m-%d', s:record.time)], [get(s:record, 'version'), get(s:record, 'date', '')])
+  endfor
   " Left early: the goals done stay in the record and no round is recorded.
   let s:clean = len(filter(s:Records(), 'v:val.result ==# "clean"'))
   call vimshed#Start(s:Lesson('dot', 'review'))

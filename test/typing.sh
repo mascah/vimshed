@@ -103,6 +103,17 @@ if command -v go >/dev/null 2>&1 && (cd "$root" && go build -o "$tmp/shed" .); t
   tmux send-keys -t "$session" Enter
   check shell-round 'PASSED  *Learn  zz-beta  ·  10 of 10 clean'
   check shell-round '◐ zz-beta  *shaky.*due tomorrow'
+  # The same day a review is early: its grade shows and the lesson stays put.
+  tmux send-keys -t "$session" Enter
+  check early-review 'Review  zz-beta  ·  1/10'
+  for _ in $(seq 10); do
+    tmux send-keys -t "$session" ciwbeta Escape
+    sleep 0.2
+  done
+  check early-review '10 of 10 clean'
+  tmux send-keys -t "$session" Enter
+  check early-review 'PASSED  *Review  zz-beta  ·  10 of 10 clean.*extra practice · due tomorrow'
+  check early-review '◐ zz-beta  *shaky.*due tomorrow'
   # Quitting Vim mid-round returns too, and says so.
   tmux send-keys -t "$session" Enter
   check shell-round 'Review  zz-beta  ·  1/10'

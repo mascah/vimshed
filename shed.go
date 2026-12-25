@@ -20,6 +20,8 @@ const (
 	roundLength   = 10
 	sectionLength = 20
 	scenarioTail  = 3
+	// Reviews in one session, before a new lesson or a choice.
+	sessionReviews = 3
 	// A timed mixed round asks for a goal per this many seconds of its limit.
 	secondsPerGoal = 4
 )
@@ -212,6 +214,25 @@ type Record struct {
 	Goals   int    `json:"goals"`
 	Passed  any    `json:"passed"` // Vim writes 1 and 0, tests write true
 	Seconds int64  `json:"seconds"`
+	// Version 2 marks a lesson's round after which an early review moves
+	// nothing; one without it replays as every review once did. Date is the
+	// local day it ended, which Time does not give in another time zone.
+	Version int    `json:"version"`
+	Date    string `json:"date"`
+}
+
+// Day is the calendar day a record was made on.
+func (r Record) Day() int64 {
+	if at, err := time.Parse(time.DateOnly, r.Date); err == nil {
+		return at.Unix() / 86400
+	}
+	return Day(r.Time)
+}
+
+// Early says whether a round came before its lesson was due, so that it
+// counts as practice and moves nothing.
+func (r Record) Early(item *Item) bool {
+	return r.Version >= 2 && item.Box > 0 && r.Day() < item.Due
 }
 
 func (r Record) Pass() bool {
@@ -275,8 +296,8 @@ func (i *Item) Level() int {
 
 // State replays round records and placements. A passed round puts a new
 // lesson in the first box and moves a known one up; one that is not passed
-// leaves a new lesson new and sends a known one back to the first. v2's
-// per-drill records move nothing.
+// leaves a new lesson new and sends a known one back to the first. An early
+// round only joins the lesson's history. v2's per-drill records move nothing.
 func State(c *Catalog, records []Record) map[string]*Item {
 	state := map[string]*Item{}
 	for _, l := range c.Lessons {
@@ -292,6 +313,9 @@ func State(c *Catalog, records []Record) map[string]*Item {
 		} else {
 			item.Rounds++
 			item.Recent = append(item.Recent, r)
+			if r.Early(item) {
+				continue
+			}
 			switch {
 			case r.Pass():
 				item.Box = min(item.Box+1, len(intervals))
@@ -301,7 +325,7 @@ func State(c *Catalog, records []Record) map[string]*Item {
 		}
 		if item.Box > 0 {
 			item.Last = r.Time
-			item.Due = Day(r.Time) + intervals[item.Box-1]
+			item.Due = r.Day() + intervals[item.Box-1]
 		}
 	}
 	return state
@@ -317,32 +341,38 @@ type Planned struct {
 	Count, Limit int
 }
 
-// Plan is today's session: a review round for each of up to three due
-// lessons, oldest first, then a learn round on the next new one. With nothing
-// due and nothing new, it reviews whatever is due soonest.
-func Plan(c *Catalog, state map[string]*Item, today int64) []Planned {
-	var known, review, learn []*Lesson
+// Due lists the lessons due for review, oldest first, ties in outline order.
+func Due(c *Catalog, state map[string]*Item, today int64) []*Lesson {
+	var lessons []*Lesson
 	for _, l := range c.Lessons {
-		if state[l.ID].Box > 0 {
-			known = append(known, l)
-		} else if learn == nil {
-			learn = []*Lesson{l}
+		if item := state[l.ID]; item.Box > 0 && item.Due <= today {
+			lessons = append(lessons, l)
 		}
 	}
-	sort.SliceStable(known, func(i, j int) bool { return state[known[i].ID].Due < state[known[j].ID].Due })
-	for _, l := range known {
-		if state[l.ID].Due <= today && len(review) < 3 {
-			review = append(review, l)
+	sort.SliceStable(lessons, func(i, j int) bool { return state[lessons[i].ID].Due < state[lessons[j].ID].Due })
+	return lessons
+}
+
+// Next is the first lesson not learned yet, or nil.
+func Next(c *Catalog, state map[string]*Item) *Lesson {
+	for _, l := range c.Lessons {
+		if state[l.ID].Box == 0 {
+			return l
 		}
 	}
-	if len(review) == 0 && len(learn) == 0 && len(known) > 0 {
-		review = known[:1]
-	}
+	return nil
+}
+
+// Plan is today's session: a review round for each of up to three due
+// lessons, oldest first, then a learn round on the next new one unless more
+// are due. With nothing due and nothing new it is empty.
+func Plan(c *Catalog, state map[string]*Item, today int64) []Planned {
 	var plan []Planned
-	for _, l := range review {
+	due := Due(c, state, today)
+	for _, l := range due[:min(sessionReviews, len(due))] {
 		plan = append(plan, Planned{Kind: "review", Lesson: l})
 	}
-	for _, l := range learn {
+	if l := Next(c, state); l != nil && len(due) <= sessionReviews {
 		plan = append(plan, Planned{Kind: "learn", Lesson: l})
 	}
 	return plan

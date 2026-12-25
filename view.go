@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -142,6 +143,14 @@ func (m *model) homeView() string {
 		b = bindings{keys.Down, keys.Up, keys.Top, keys.Bottom, keys.Right, keys.Left, keys.Open, keys.Back,
 			keys.Mixed, keys.Stats, keys.Help, keys.Quit}
 	}
+	if m.left == 0 && m.choice() != nil {
+		// Nothing is right of the session row, so its key gives way to the choice.
+		b = bindings{b[0], named(keys.Open, "enter", "continue"), keys.Learn, keys.Mixed, keys.Stats, keys.Help, keys.Quit}
+		if m.help.ShowAll {
+			b = bindings{keys.Down, keys.Up, keys.Top, keys.Bottom, named(keys.Open, "enter", "continue"), keys.Learn, keys.Mixed,
+				keys.Stats, keys.Help, keys.Quit}
+		}
+	}
 	legend := m.legend()
 	if w < 100 {
 		legend = ""
@@ -211,18 +220,23 @@ func window(lines []string, cursor, height int) []string {
 func (m *model) practice(w, h int) string {
 	t := m.th
 	inner, focused := max(1, w-4), !m.inDetail
-	label := "Start today's session"
-	if len(m.done) > 0 {
-		label = fmt.Sprintf("Next round, %d of %d", len(m.done)+1, len(m.session))
+	label := "▶ Start today's session"
+	switch {
+	case len(m.done) > 0:
+		label = fmt.Sprintf("▶ Next round, %d of %d", len(m.done)+1, len(m.session))
+	case m.choice() != nil:
+		label = "▶ Continue reviewing"
+	case len(m.plan()) == 0:
+		label = "✓ All caught up"
 	}
 	action := func(i int, text string) string {
 		style := lipgloss.NewStyle().Bold(true).Foreground(t.text)
 		if m.left == i {
 			style = style.Foreground(t.accent)
 		}
-		return t.row(inner, m.left == i, focused, cell{"▶ " + text, style, 0})
+		return t.row(inner, m.left == i, focused, cell{text, style, 0})
 	}
-	lines := []string{action(0, label), action(1, "Mixed practice"), t.fg(t.line).Render(strings.Repeat("─", inner))}
+	lines := []string{action(0, label), action(1, "▶ Mixed practice"), t.fg(t.line).Render(strings.Repeat("─", inner))}
 	for i, s := range m.sections() {
 		lessons := m.catalog.InSection(s.ID)
 		name := t.fg(t.text)
@@ -358,6 +372,19 @@ func (m *model) sessionPane(w, h int) string {
 	t := m.th
 	inner, today := max(1, w-4), m.today()
 	plan := m.plan()
+	if next := m.choice(); next != nil {
+		waiting := len(Due(m.catalog, m.items, today))
+		option := func(key, text string) string {
+			return " " + t.fg(t.key).Bold(true).Render(pad(key, 8)) + t.fg(t.text).Render(text)
+		}
+		return t.card("Today's session", "", strings.Join([]string{"",
+			" " + t.fg(t.text).Render(fmt.Sprintf("%s complete · %d still due", plural(m.reviewed, "review"), waiting)), "",
+			option("Enter", "Continue reviewing"), option("n", "Learn "+next.Title)}, "\n"), w, h, false)
+	}
+	if len(plan) == 0 {
+		return t.card("Today's session", "", "\n "+lipgloss.NewStyle().Bold(true).Foreground(t.text).Render("All caught up")+
+			"\n\n "+t.fg(t.muted).Render(m.nextReview()), w, h, false)
+	}
 	lines := []string{""}
 	for i, p := range plan {
 		item := m.items[p.Lesson.ID]
@@ -387,8 +414,8 @@ func (m *model) sessionPane(w, h int) string {
 		lines = append(lines, " "+style.Render(mark)+" "+t.fg(t.muted).Render(pad(p.Kind, 7))+
 			lipgloss.NewStyle().Bold(i == len(m.done)).Foreground(t.text).Render(pad(truncate(p.Lesson.Title, 19), 20))+state)
 	}
-	hint := "A session reviews up to three due lessons, oldest first, then teaches the next new one. " +
-		"Eight clean goals of ten pass a round."
+	hint := "A session reviews up to three due lessons, oldest first, then teaches the next new one, " +
+		"or offers it while more are due. Eight clean goals of ten pass a round."
 	if len(m.records) == 0 {
 		hint = "New here? Pass a section's review to skip it, or press Enter to begin."
 	}
@@ -398,6 +425,20 @@ func (m *model) sessionPane(w, h int) string {
 		note = fmt.Sprintf("round %d of %d", len(m.done)+1, len(plan))
 	}
 	return t.card("Today's session", note, strings.Join(lines, "\n"), w, h, false)
+}
+
+// nextReview says when the earliest review falls due.
+func (m *model) nextReview() string {
+	today, next := m.today(), int64(math.MaxInt64)
+	for _, item := range m.items {
+		if item.Box > 0 {
+			next = min(next, item.Due)
+		}
+	}
+	if next == today+1 {
+		return "Next review tomorrow"
+	}
+	return "Next review " + time.Unix(next*86400, 0).UTC().Format("Monday, 2 January")
 }
 
 func (m *model) mixedPane(w, h int) string {

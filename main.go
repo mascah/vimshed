@@ -184,6 +184,7 @@ type model struct {
 	fromSession   bool
 	session       []Planned // today's session once started
 	done          []result  // its finished rounds
+	reviewed      int       // the reviews of the session just finished, until another round
 	last          *result
 	length        int             // the mixed round's, in lengths
 	chosen        map[string]bool // the sections a mixed round is over
@@ -235,6 +236,15 @@ func (m *model) plan() []Planned {
 		return m.session
 	}
 	return Plan(m.catalog, m.items, m.today())
+}
+
+// choice is the new lesson offered beside more reviews: after a session's
+// reviews, while others are due. It is nil at any other time.
+func (m *model) choice() *Lesson {
+	if m.reviewed == 0 || len(Due(m.catalog, m.items, m.today())) == 0 {
+		return nil
+	}
+	return Next(m.catalog, m.items)
 }
 
 // sections lists the sections of the path, Custom too when it has lessons.
@@ -309,6 +319,11 @@ func (m *model) homeKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.stats.GotoTop()
 	case key.Matches(msg, keys.Mixed):
 		m.dialog = true
+	case key.Matches(msg, keys.Learn):
+		// Outside the session, so the reviews still due wait for a fresh one.
+		if l := m.choice(); m.left == 0 && l != nil {
+			return m.before(Planned{Kind: "learn", Lesson: l}, false)
+		}
 	case key.Matches(msg, keys.Back), key.Matches(msg, keys.Left):
 		m.inDetail = false
 	case key.Matches(msg, keys.Down) && m.inDetail:
@@ -342,7 +357,7 @@ func (m *model) open(enter bool) tea.Cmd {
 	case !enter:
 	case m.left == 0:
 		if len(m.session) == 0 {
-			m.session, m.done = m.plan(), nil
+			m.session, m.done, m.reviewed = m.plan(), nil, 0
 		}
 		if len(m.session) > len(m.done) {
 			return m.before(m.session[len(m.done)], true)
@@ -371,6 +386,10 @@ func (m *model) pageKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.start(m.pending, m.fromSession)
 	case key.Matches(msg, keys.Quit), key.Matches(msg, keys.Back):
 		m.screen = homeScreen
+		// A session of which nothing was played has not started.
+		if m.fromSession && len(m.done) == 0 {
+			m.session = nil
+		}
 	case key.Matches(msg, keys.Top):
 		m.page.GotoTop()
 	case key.Matches(msg, keys.Bottom):
@@ -532,16 +551,25 @@ func (m *model) finish(done roundDone) {
 	switch {
 	case round != nil && placed > 0:
 		res.note = plural(placed, "lesson") + " placed as known"
+	case round != nil && p.Lesson != nil && round.Early(&was):
+		res.note = "extra practice · " + due(m.items[p.Lesson.ID], m.today())
 	case round != nil && p.Lesson != nil && p.Kind != "mixed":
 		res.note = moved(was, *m.items[p.Lesson.ID], m.today())
 	}
 	m.last = &res
-	if done.fromSession && round != nil {
-		if m.done = append(m.done, res); len(m.done) == len(m.session) {
+	m.reviewed = 0
+	if !done.fromSession || round == nil {
+		m.session, m.done = nil, nil
+	} else {
+		m.done = append(m.done, res)
+		left := m.session[len(m.done):]
+		// The new lesson waits if more fell due during the reviews.
+		if len(left) == 0 || left[0].Kind == "learn" && len(Due(m.catalog, m.items, m.today())) > 0 {
+			if p.Kind == "review" {
+				m.reviewed = len(m.done)
+			}
 			m.session, m.done = nil, nil
 		}
-	} else {
-		m.session, m.done = nil, nil
 	}
 	m.pos, m.vel = 0, 0
 }
@@ -590,7 +618,7 @@ func (m *model) View() tea.View {
 
 // keys are the shell's bindings, which the help line reads its text from.
 var keys = struct {
-	Up, Down, Left, Right, Top, Bottom, Open, Toggle, Mixed, Stats, Help, Back, Quit key.Binding
+	Up, Down, Left, Right, Top, Bottom, Open, Toggle, Learn, Mixed, Stats, Help, Back, Quit key.Binding
 }{
 	Up:     key.NewBinding(key.WithKeys("k", "up"), key.WithHelp("k", "up")),
 	Down:   key.NewBinding(key.WithKeys("j", "down"), key.WithHelp("j", "down")),
@@ -600,6 +628,7 @@ var keys = struct {
 	Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 	Open:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
 	Toggle: key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "choose")),
+	Learn:  key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "learn")),
 	Mixed:  key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "mixed")),
 	Stats:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "stats")),
 	Help:   key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),

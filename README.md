@@ -48,8 +48,8 @@ only Vim command, install this repository as one: with vim-plug,
 │   Along the line       ●●●◐   ││                                             │
 │   Operators            ◐●◐○○○ ││  A session reviews up to three due lessons, │
 │   Through the file     ○○○○○  ││  oldest first, then teaches the next new    │
-│   Search and jumps     ○○○○○○ ││  one. Eight clean goals of ten pass a       │
-│   Text objects         ○○○○○○ ││  round.                                     │
+│   Search and jumps     ○○○○○○ ││  one, or offers it while more are due.      │
+│   Text objects         ○○○○○○ ││  Eight clean goals of ten pass a round.     │
 │   Repeat               ○○○○   ││                                             │
 │   Visual               ○○○○   ││                                             │
 │   Registers and macros ○○○○○  ││                                             │
@@ -80,6 +80,7 @@ in each box.
 | `l`, or Enter on a section | Into the section's lessons. A lesson is reached through its section. |
 | `h`, `esc` | Back to the practice pane. `esc` does not quit. |
 | Enter | Start today's session or its next round, open a lesson's page, or start a section review. |
+| `n` | Learn the next new lesson, when a session's reviews are done and more are due. |
 | `m` | Mixed practice. |
 | `s` | Stats. |
 | `?` | Every key. |
@@ -93,7 +94,11 @@ clean count, its seconds per goal over the last five, and when it is due.
 
 Today's session is a review round for each of up to three due lessons, oldest
 first, then a learn round on the next new lesson, which opens on its page.
-After each round a line above the keys says whether it passed, its clean
+When more than three are due, the session stops after three reviews, passed or
+not, and leaves the rest to you: Enter reviews up to three more, and `n` opens
+the next new lesson instead, with the others still due. With every lesson
+learned and none due, you are all caught up, and the pane says when the next
+review is. After each round a line above the keys says whether it passed, its clean
 count and time, and what it did to the lesson, and the session pane ticks it
 off. Enter on the session row starts the next. Leaving a round early, by quitting Vim, ends the session.
 
@@ -169,10 +174,17 @@ the time taken, and each goal that was not clean, and points out an obvious
 long way round, such as arrow keys or repeated `x`.
 
 A round with eight clean goals passes. A passed learn round puts the lesson
-in the first review box; one that does not pass leaves it new. A passed review
-round moves it up a box, and one that does not pass sends it back to the first.
-Review intervals are 1, 3, 7, 14, and 30 days. Leaving a round early keeps the
-goals you did in the record and moves nothing.
+in the first review box; one that does not pass leaves it new. On the day a
+review is due, or any day after, a passed review round moves the lesson up a
+box, and one that does not pass sends it back to the first. Review intervals
+are 1, 3, 7, 14, and 30 days, counted from the day of the review. A review
+before that day is extra practice, however you open it: it counts in your
+history and stats, and passed or not, the box and the day it is due stay as
+they were. Leaving a round early keeps the goals you did in the record and
+moves nothing.
+
+Rounds played before early reviews counted this way keep the boxes and dates
+they earned.
 
 The demo plays one key every 400 milliseconds. Set `g:vimshed_demo_delay` to
 another number of milliseconds to change that.
@@ -180,7 +192,7 @@ another number of milliseconds to change that.
 ## Your data
 
 Everything stays on this machine. The shed records drill IDs, times, outcomes,
-key counts, seconds, and each round's clean count in `${XDG_STATE_HOME:-$HOME/.local/state}/vimshed`,
+key counts, seconds, and each round's clean count and date in `${XDG_STATE_HOME:-$HOME/.local/state}/vimshed`,
 never the keys you typed. Key capture covers only the practice buffer. Set
 `VIMSHED_STATE_DIR` in your environment to choose another location; the
 shell, its rounds, and `:ShedNote` all read it. The shell hands Vim each round
