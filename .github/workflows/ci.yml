@@ -37,7 +37,7 @@ jobs:
           path: ~/vim-${{ env.VIM_VERSION }}
           key: vim-${{ env.VIM_VERSION }}-${{ steps.image.outputs.os }}-${{ runner.arch }}
       - if: steps.vim.outputs.cache-hit != 'true'
-        uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+        uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           version: ${{ env.VIM_VERSION }}
       - run: echo "$HOME/vim-$VIM_VERSION/bin" >> "$GITHUB_PATH"
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - run: uvx zizmor==1.31.1 --format=github .github/
